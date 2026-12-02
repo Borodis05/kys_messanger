@@ -324,6 +324,20 @@ class ChatIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+        await write_packet(
+            alice_writer,
+            {"type": "list_chats", "request_id": "alice-chats-after-message"},
+        )
+        alice_chats_after_message = (await read_packet(alice_reader))["chats"]
+        self.assertTrue(
+            any(
+                chat["type"] == "private"
+                and chat["id"] == "bob"
+                and chat["title"] == "Bob"
+                for chat in alice_chats_after_message
+            )
+        )
+
         alice_writer.close()
         bob_writer.close()
         await alice_writer.wait_closed()
@@ -707,6 +721,35 @@ class CommandParserTest(unittest.TestCase):
         self.assertEqual(
             interface.message_lines,
             ["[01.01 12:34] Bob: hello", "[01.01 12:35] Alice: reply"],
+        )
+
+    def test_private_message_uses_other_participant_as_chat_title(self) -> None:
+        packet = {
+            "type": "private_message",
+            "sender_id": "boris",
+            "sender": "Boris",
+            "recipient_id": "egor",
+            "recipient": "Egor",
+            "text": "Привет",
+            "sent_at": "2026-12-02T10:41:00",
+        }
+        boris_interface = ChatInterface(own_display_name="Boris")
+        egor_interface = ChatInterface(own_display_name="Egor")
+
+        display_packet(packet, boris_interface)
+        display_packet(packet, egor_interface)
+
+        boris_chat = next(
+            chat for chat in boris_interface.chats if chat.chat_type == "private"
+        )
+        egor_chat = next(
+            chat for chat in egor_interface.chats if chat.chat_type == "private"
+        )
+        self.assertEqual(
+            (boris_chat.identifier, boris_chat.title), ("egor", "Egor")
+        )
+        self.assertEqual(
+            (egor_chat.identifier, egor_chat.title), ("boris", "Boris")
         )
 
     def test_history_separates_unread_messages(self) -> None:

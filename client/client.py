@@ -57,6 +57,23 @@ class ChatInterface:
                 self.unread.add(self.chat_key(chat))
         return changed or self.unread != previous_unread
 
+    def upsert_private_chat(self, identifier: str, title: str) -> bool:
+        normalized_identifier = identifier.casefold()
+        for chat in self.chats:
+            if (
+                chat.chat_type == "private"
+                and chat.identifier.casefold() == normalized_identifier
+            ):
+                if chat.title == title:
+                    return False
+                chat.title = title
+                return True
+
+        self.chats.append(
+            ChatTarget("private", normalized_identifier, title, True)
+        )
+        return True
+
     @staticmethod
     def chat_key(chat: ChatTarget) -> Tuple[str, str]:
         return chat.chat_type, chat.identifier.casefold()
@@ -187,15 +204,22 @@ def packet_chat_key(
         channel = packet.get("channel_id", packet.get("channel", ""))
         return "channel", str(channel).casefold()
     if packet_type == "private_message":
-        sender = str(packet.get("sender_id", ""))
-        recipient = str(packet.get("recipient_id", ""))
-        own_name = interface.own_display_name.casefold()
-        if str(packet.get("sender", "")).casefold() == own_name:
-            contact = recipient
-        else:
-            contact = sender
-        return "private", contact.casefold()
+        contact_id, _ = private_contact_from_packet(packet, interface)
+        return "private", contact_id.casefold()
     return None
+
+
+def private_contact_from_packet(
+    packet: Dict[str, Any], interface: ChatInterface
+) -> Tuple[str, str]:
+    sender_id = str(packet.get("sender_id", ""))
+    sender_title = str(packet.get("sender", sender_id))
+    recipient_id = str(packet.get("recipient_id", ""))
+    recipient_title = str(packet.get("recipient", recipient_id))
+
+    if sender_id.casefold() == interface.own_display_name.casefold():
+        return recipient_id, recipient_title
+    return sender_id, sender_title
 
 
 def format_live_message(packet: Dict[str, Any]) -> str:
@@ -217,6 +241,12 @@ def format_message_line(timestamp: str, sender: str, text: str) -> str:
 def display_packet(packet: Dict[str, Any], interface: ChatInterface) -> None:
     packet_type = packet.get("type")
     if packet_type in {"message", "private_message", "channel_message"}:
+        if packet_type == "private_message":
+            contact_id, contact_title = private_contact_from_packet(
+                packet, interface
+            )
+            if contact_id:
+                interface.upsert_private_chat(contact_id, contact_title)
         chat_key = packet_chat_key(packet, interface)
         current_key = (
             interface.chat_key(interface.current) if interface.current else None
